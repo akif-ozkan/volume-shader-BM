@@ -65,6 +65,7 @@ select{width:100%;background:var(--bg);color:var(--fg);border:1px solid var(--li
     <button data-preset="1920x1080">1080p</button>
     <button data-preset="2560x1440">1440p</button>
     <button data-preset="3840x2160">4K</button>
+    <button data-preset="torture">Torture</button>
   </div>
   <label><span data-t="res"></span><input type="range" id="scale" min="0.25" max="2.0" step="0.05" value="1.0"><output></output></label>
   <label><span data-t="steps"></span><input type="range" id="steps" min="40" max="600" step="10" value="220"><output></output></label>
@@ -302,6 +303,7 @@ function drawGraph(){
 }
 
 function getTargetSize(){
+  if(preset==='torture')return [3840,2160];
   if(preset!=='auto'){
     const [pw,ph]=preset.split('x').map(Number);
     return [pw,ph];
@@ -413,6 +415,10 @@ document.querySelectorAll('#presets button').forEach(btn=>{
     document.querySelectorAll('#presets button').forEach(b=>b.classList.remove('active'));
     btn.classList.add('active');
     preset=btn.dataset.preset;
+    if(preset==='torture'){
+      $('steps').value=500;$('steps').nextElementSibling.value='500';
+      $('iter').value=12;$('iter').nextElementSibling.value='12';
+    }
     $('scale').disabled=preset!=='auto';
     dirty=true;
     if(bench){bench=null;$('copy').hidden=true;say(()=>T('cancelled'))}

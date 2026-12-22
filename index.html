@@ -221,30 +221,39 @@ void main(){
   float b=dot(ro,rd),h=b*b-dot(ro,ro)+boundR;
   if(h>0.){
     h=sqrt(h);
-    float t=max(-b-h,0.),end=-b+h,hit=-1.,trap=0.,eps=.0015;
+    float t=max(-b-h,0.),end=-b+h,hit=-1.,trap=0.,eps=.0004;
     int used=0;
     for(int i=0;i<600;i++){
       if(i>=steps||t>end)break;
       used=i;
       vec2 d=mapDE(ro+rd*t);
       if(d.x<eps){hit=t;trap=d.y;break;}
-      t+=max(d.x*.9,eps*.5);
+      t+=max(d.x*.55,eps*.5);
     }
     if(hit>0.){
       vec3 p=ro+rd*hit;
-      vec2 e=vec2(.0015,0);
+      vec2 e=vec2(.0006,0);
       vec3 n=normalize(vec3(
         mapDE(p+e.xyy).x-mapDE(p-e.xyy).x,
         mapDE(p+e.yxy).x-mapDE(p-e.yxy).x,
         mapDE(p+e.yyx).x-mapDE(p-e.yyx).x)+1e-9);
       float tr=clamp(trap,0.,1.);
-      float ao=clamp(1.-float(used)/max(float(steps),1.),.2,1.);
+      float ao=clamp(1.-float(used)/max(float(steps),1.),.15,1.);
       vec3 c1=scene==1?vec3(.25,.65,.95):scene==2?vec3(.92,.32,.55):vec3(.95,.45,.2);
       vec3 c2=scene==1?vec3(.85,.92,1.):scene==2?vec3(.3,.9,.75):vec3(.2,.75,.75);
       vec3 base=mix(c1,c2,tr);
       vec3 l=normalize(-f+u*.8+s*.6);
-      float dif=max(dot(n,l),0.),sp=pow(max(dot(reflect(-l,n),-rd),0.),24.);
-      col=base*(.18+.85*dif)*(.35+.65*tr)*ao+sp*.35*ao;
+      // Raymarched soft self-shadow pass
+      float sh=1.,st=.02;
+      for(int j=0;j<24;j++){
+        float sd=mapDE(p+l*st).x;
+        sh=min(sh,8.*sd/st);
+        st+=clamp(sd,.01,.15);
+        if(sh<.05||st>2.5)break;
+      }
+      sh=clamp(sh,.15,1.);
+      float dif=max(dot(n,l),0.)*sh,sp=pow(max(dot(reflect(-l,n),-rd),0.),24.)*sh;
+      col=base*(.16+.88*dif)*(.35+.65*tr)*ao+sp*.38*ao;
     }
   }
   gl_FragColor=vec4(col,1.);

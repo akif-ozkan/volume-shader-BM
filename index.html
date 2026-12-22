@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Volume Shader Test — Zero-Dependency GPU Benchmark</title>
+<meta name="description" content="A zero-dependency, single-file WebGL GPU benchmark that renders a rotating 3D Mandelbulb fractal using distance-estimator sphere tracing. Test your GPU in 10 seconds with 60+ languages.">
+<meta property="og:title" content="Volume Shader Test — Zero-Dependency GPU Benchmark">
+<meta property="og:description" content="Test your GPU in 10 seconds with a single-file 3D Mandelbulb raymarcher. Fixed resolution presets, 1% low FPS, frame-time graph, and 60+ languages.">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#090c12">
+<style>
+:root{--bg:#090c12;--panel:rgba(14,20,30,.86);--fg:#e6edf7;--mut:#93a1b8;--acc:#4fd1c5;--line:#273247;color-scheme:dark;box-sizing:border-box}
+*,*::before,*::after{box-sizing:inherit}
+html,body{height:100%;margin:0;padding:0;background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,-apple-system,BlinkMacSystemFont,sans-serif;overflow:hidden}
+body{position:relative;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+#c{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+#c:active{cursor:grabbing}
+.p{position:absolute;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+#stat{top:calc(12px + env(safe-area-inset-top,0px));left:16px;min-width:210px;max-width:300px;font-variant-numeric:tabular-nums}
+#fps{font-size:36px;font-weight:700;color:var(--acc);line-height:1;letter-spacing:-.02em}
+.mut{color:var(--mut);font-size:12px}
+#gpu{margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:270px}
+#graph{display:block;width:100%;height:34px;margin-top:8px;border-radius:4px;background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.06)}
+#bench{margin-top:6px;color:var(--fg);font-weight:500}
+#copy{margin-top:6px;width:100%;font-size:12px;padding:5px 8px}
+#ctl{left:16px;right:16px;bottom:calc(12px + env(safe-area-inset-bottom,0px));max-width:430px;display:grid;gap:8px;max-height:calc(100% - 170px);overflow-y:auto}
+label{display:grid;grid-template-columns:116px minmax(0,1fr) 40px;gap:8px;align-items:center}
+input[type=range]{accent-color:var(--acc);min-width:0;width:100%}
+output{text-align:right;font-variant-numeric:tabular-nums}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+button{flex:1;background:transparent;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:7px 8px;cursor:pointer;font:inherit;transition:border-color .15s,background .15s}
+button:hover,button:focus-visible{border-color:var(--acc);background:rgba(79,209,197,.08);outline:none}
+button.primary{border-color:rgba(79,209,197,.55);background:rgba(79,209,197,.12)}
+button.active{border-color:var(--acc);background:rgba(79,209,197,.22);color:#fff}
+select{width:100%;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px;font:inherit}
+#show{right:16px;bottom:calc(12px + env(safe-area-inset-bottom,0px))}
+#err{inset:auto 16px 50% 16px;text-align:center}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Rotating 3D Mandelbulb fractal"></canvas>
+
+<div class="p" id="stat">
+  <div id="fps">--</div>
+  <div class="mut">FPS · <span id="ms">--</span> ms</div>
+  <div class="mut" id="res"></div>
+  <div class="mut" id="gpu" hidden></div>
+  <canvas id="graph" width="240" height="34" aria-label="Frame time graph"></canvas>
+  <div id="bench" class="mut"></div>
+  <button id="copy" hidden>Copy result</button>
+</div>
+
+<div class="p" id="ctl">
+  <select id="lang" aria-label="Language"></select>
+  <div class="row" id="scenes" aria-label="Scene">
+    <button data-scene="0" class="active">Mandelbulb</button>
+    <button data-scene="1">Menger Sponge</button>
+    <button data-scene="2">Mandelbox</button>
+  </div>
+  <div class="row" id="presets" aria-label="Resolution preset">
+    <button data-preset="auto" class="active">Auto</button>
+    <button data-preset="1280x720">720p</button>
+    <button data-preset="1920x1080">1080p</button>
+    <button data-preset="2560x1440">1440p</button>
+    <button data-preset="3840x2160">4K</button>
+  </div>
+  <label><span data-t="res"></span><input type="range" id="scale" min="0.25" max="1.5" step="0.05" value="0.6"><output></output></label>
+  <label><span data-t="steps"></span><input type="range" id="steps" min="40" max="400" step="10" value="140"><output></output></label>
+  <label><span data-t="iter"></span><input type="range" id="iter" min="3" max="12" step="1" value="6"><output></output></label>
+  <div class="row"><button id="cap"></button></div>
+  <div class="row"><button id="pause"></button><button id="run" class="primary" data-t="test"></button><button id="hide" data-t="hide"></button></div>
+</div>
+
+<button id="show" class="p" data-t="settings" hidden></button>
+<div class="p" id="err" hidden></div>
+
+<script>
+const $=id=>document.getElementById(id),cv=$('c'),gc=$('graph'),gx=gc.getContext('2d');
+const gl=cv.getContext('webgl',{antialias:false,powerPreference:'high-performance'});
+const KEYS='name res steps iter cap off screen pause resume test hide settings pixels testing result points cancelled nogl lost serr'.split(' '),I={};
+`en|English|Resolution|Steps|Iterations|FPS limit|off|screen rate|Pause|Resume|10 s test|Hide panel|Settings|pixels|Testing|Result: avg.|points|Test cancelled|WebGL could not start in this browser.|GPU connection lost. Lower the settings and reload.|Shader error
+tr|Türkçe|Çözünürlük|Adım sayısı|İterasyon|FPS sınırı|kapalı|ekran hızı|Duraklat|Devam et|10 sn test|Paneli gizle|Ayarlar|piksel|Test|Sonuç: ort.|puan|Test iptal edildi|Bu tarayıcıda WebGL açılamadı.|GPU bağlantısı koptu. Ayarları düşürüp sayfayı yenile.|Shader hatası
+es|Español|Resolución|Pasos|Iteraciones|Límite FPS|no|pantalla|Pausa|Reanudar|Prueba 10 s|Ocultar panel|Ajustes|píxeles|Probando|Resultado: media|puntos|Prueba cancelada|No se pudo iniciar WebGL en este navegador.|Se perdió la conexión con la GPU. Baja los ajustes y recarga.|Error de shader
+fr|Français|Résolution|Pas|Itérations|Limite FPS|non|écran|Pause|Reprendre|Test 10 s|Masquer|Réglages|pixels|Test en cours|Résultat : moy.|points|Test annulé|Impossible de démarrer WebGL dans ce navigateur.|Connexion au GPU perdue. Baissez les réglages et rechargez.|Erreur de shader
+de|Deutsch|Auflösung|Schritte|Iterationen|FPS-Limit|aus|Bildschirm|Pause|Weiter|10-s-Test|Ausblenden|Einstellungen|Pixel|Test läuft|Ergebnis: Ø|Punkte|Test abgebrochen|WebGL konnte in diesem Browser nicht gestartet werden.|GPU-Verbindung verloren. Einstellungen senken und neu laden.|Shader-Fehler
+it|Italiano|Risoluzione|Passi|Iterazioni|Limite FPS|no|schermo|Pausa|Riprendi|Test 10 s|Nascondi|Impostazioni|pixel|Test in corso|Risultato: media|punti|Test annullato|Impossibile avviare WebGL in questo navegador.|Connessione GPU persa. Riduci le impostazioni e ricarica.|Errore shader
+pt|Português|Resolução|Passos|Iterações|Limite FPS|não|ecrã|Pausar|Retomar|Teste 10 s|Ocultar painel|Definições|píxeis|A testar|Resultado: média|pontos|Teste cancelado|Não foi possível iniciar o WebGL neste navegador.|Ligação à GPU perdida. Reduza as definições e recarregue.|Erro de shader
+pt-BR|Português (Brasil)|Resolução|Passos|Iterações|Limite de FPS|não|tela|Pausar|Continuar|Teste de 10 s|Ocultar painel|Ajustes|pixels|Testando|Resultado: média|pontos|Teste cancelado|Não foi possível iniciar o WebGL neste navegador.|Conexão com a GPU perdida. Reduza os ajustes e recarregue.|Erro de shader
+nl|Nederlands|Resolutie|Stappen|Iteraties|FPS-limiet|uit|schermsnelheid|Pauzeren|Hervatten|Test van 10 s|Paneel verbergen|Instellingen|pixels|Testen|Resultaat: gem.|punten|Test geannuleerd|WebGL kon niet starten in deze browser.|GPU-verbinding verbroken. Verlaag de instellingen en herlaad.|Shaderfout
+pl|Polski|Rozdzielczość|Kroki|Iteracje|Limit FPS|wył.|ekran|Pauza|Wznów|Test 10 s|Ukryj panel|Ustawienia|pikseli|Test trwa|Wynik: śr.|pkt|Test anulowany|Nie udało się uruchomić WebGL w tej przeglądarce.|Utracono połączenie z GPU. Zmniejsz ustawienia i odśwież.|Błąd shadera
+ru|Русский|Разрешение|Шаги|Итерации|Лимит FPS|выкл.|экран|Пауза|Продолжить|Тест 10 с|Скрыть панель|Настройки|пикселей|Тест|Результат: сред.|очков|Тест отменён|Не удалось запустить WebGL в этом браузере.|Связь с GPU потеряна. Снизьте настройки и обновите страницу.|Ошибка шейдера
+uk|Українська|Роздільність|Кроки|Ітерації|Ліміт FPS|вимк.|екран|Пауза|Продовжити|Тест 10 с|Сховати панель|Налаштування|пікселів|Тест|Результат: сер.|балів|Тест скасовано|Не вдалося запустити WebGL у цьому браузері.|Зв’язок із GPU втрачено. Зменште налаштування й оновіть сторінку.|Помилка шейдера
+cs|Čeština|Rozlišení|Kroky|Iterace|Limit FPS|vyp.|obrazovka|Pozastavit|Pokračovat|Test 10 s|Skrýt panel|Nastavení|pixelů|Testování|Výsledek: prům.|bodů|Test zrušen|WebGL se v tomto prohlížeči nepodařilo spustit.|Spojení s GPU bylo ztraceno. Snižte nastavení a obnovte stránku.|Chyba shaderu
+sk|Slovenčina|Rozlíšenie|Kroky|Iterácie|Limit FPS|vyp.|obrazovka|Pozastaviť|Pokračovať|Test 10 s|Skryť panel|Nastavenia|pixelov|Testovanie|Výsledek: priem.|bodov|Test zrušený|WebGL sa v tomto prehliadači nepodarilo spustiť.|Spojenie s GPU sa stratilo. Znížte nastavenia a obnovte stránku.|Chyba shadera
+sl|Slovenščina|Ločljivost|Koraki|Iteracije|Omejitev FPS|izklop|zaslon|Premor|Nadaljuj|Test 10 s|Skrij ploščo|Nastavitve|pik|Testiranje|Rezultat: povpr.|točk|Test preklican|WebGL se v tem brskalniku ni zagnal.|Povezava z GPU je prekinjena. Znižajte nastavitve in znova naložite.|Napaka senčilnika
+hr|Hrvatski|Razlučivost|Koraci|Iteracije|Ograničenje FPS|isklj.|zaslon|Pauza|Nastavi|Test 10 s|Sakrij ploču|Postavke|piksela|Testiranje|Rezultat: prosj.|bodova|Test otkazan|WebGL se nije mogao pokrenuti u ovom pregledniku.|Veza s GPU-om je izgubljena. Smanjite postavke i ponovno učitajte.|Greška shadera
+sr|Српски|Резолуција|Кораци|Итерације|FPS ограничење|искљ.|екран|Пауза|Настави|Тест 10 с|Сакриј панел|Подешавања|пиксела|Тестирање|Резултат: прос.|поена|Тест отказан|WebGL није могао да се покрене у овом прегледачу.|Веза са GPU је изгубљена. Смањите подешавања и поново учитајте.|Грешка шејдера
+bs|Bosanski|Rezolucija|Koraci|Iteracije|Ograničenje FPS|isklj.|zaslon|Pauza|Nastavi|Test 10 s|Sakrij panel|Postavke|piksela|Testiranje|Rezultat: pros.|bodova|Test otkazan|WebGL se nije mogao pokrenuti u ovom pregledniku.|Veza s GPU-om je izgubljena. Smanjite postavke i ponovo učitajte.|Greška shadera
+bg|Български|Разделителна способност|Стъпки|Итерации|Лимит FPS|изкл.|екран|Пауза|Продължи|Тест 10 с|Скрий панела|Настройки|пиксела|Тестване|Резултат: ср.|точки|Тестът е отменен|WebGL не можа да стартира в този браузър.|Връзката с GPU е изгубена. Намалете настройките и презаредете.|Грешка в шейдъра
+mk|Македонски|Резолуција|Чекори|Итерации|FPS лимит|искл.|екран|Пауза|Продолжи|Тест 10 с|Сокриј панел|Поставки|пиксели|Тестирање|Резултат: прос.|поени|Тестот е откажан|WebGL не може да се стартува во овој прелистувач.|Врската со GPU е изгубена. Намалете ги поставките и освежете.|Грешка во шејдерот
+ro|Română|Rezoluție|Pași|Iterații|Limită FPS|oprită|ecran|Pauză|Continuă|Test 10 s|Ascunde panoul|Setări|pixeli|Se testează|Rezultat: medie|puncte|Test anulat|WebGL nu a putut porni în acest browser.|Conexiunea cu GPU s-a pierdut. Reduceți setările și reîncărcați.|Eroare de shader
+hu|Magyar|Felbontás|Lépések|Iterációk|FPS-korlát|ki|képernyő|Szünet|Folytatás|10 mp teszt|Panel elrejtése|Beállítások|képpont|Tesztelés|Eredmény: átlag|pont|Teszt megszakítva|A WebGL nem indult el ebben a böngészőben.|Megszakadt a GPU-kapcsolat. Csökkentse a beállításokat és töltse újra.|Shader hiba
+el|Ελληνικά|Ανάλυση|Βήματα|Επαναλήψεις|Όριο FPS|όχι|οθόνη|Παύση|Συνέχεια|Δοκιμή 10 δ|Απόκρυψη|Ρυθμίσεις|εικονοστοιχεία|Δοκιμή|Αποτέλεσμα: μ.ο.|πόντοι|Η δοκιμή ακυρώθηκε|Το WebGL δεν ξεκίνησε σε αυτό το πρόγραμμα περιήγησης.|Χάθηκε η σύνδεση με τη GPU. Μειώστε τις ρυθμίσεις και ανανεώστε.|Σφάλμα shader
+sv|Svenska|Upplösning|Steg|Iterationer|FPS-gräns|av|skärm|Pausa|Fortsätt|10 s test|Dölj panelen|Inställningar|pixlar|Testar|Resultat: medel|poäng|Testet avbröts|WebGL kunde inte starta i den här webbläsaren.|GPU-anslutningen bröts. Sänk inställningarna och ladda om.|Shaderfel
+no|Norsk|Oppløsning|Steg|Iterasjoner|FPS-grense|av|skjerm|Pause|Fortsett|10 s test|Skjul panelet|Innstillinger|piksler|Tester|Resultat: snitt|poeng|Testen ble avbrutt|WebGL kunne ikke starte i denne nettleseren.|Mistet GPU-tilkoblingen. Senk innstillingene og last på nytt.|Shaderfeil
+da|Dansk|Opløsning|Trin|Iterationer|FPS-grænse|fra|skærm|Pause|Fortsæt|10 s test|Skjul panel|Indstillinger|pixels|Tester|Resultat: gns.|point|Test annulleret|WebGL kunne ikke starte i denne browser.|GPU-forbindelsen blev afbrudt. Sænk indstillingerne og genindlæs.|Shaderfejl
+fi|Suomi|Tarkkuus|Askeleet|Iteraatiot|FPS-raja|pois|näyttö|Tauko|Jatka|10 s testi|Piilota paneeli|Asetukset|pikseliä|Testataan|Tulos: ka.|pistettä|Testi peruttu|WebGL ei käynnistynyt tässä selaimessa.|GPU-yhteys katkesi. Laske asetuksia ja lataa sivu uudelleen.|Varjostinvirhe
+et|Eesti|Eraldusvõime|Sammud|Iteratsioonid|FPS-i piir|väljas|ekraan|Paus|Jätka|10 s test|Peida paneel|Seaded|pikslit|Testimine|Tulemus: kesk.|punkti|Test katkestati|WebGL ei käivitunud selles brauseris.|GPU ühendus katkes. Vähenda seadeid ja laadi uuesti.|Varjuti viga
+lv|Latviešu|Izšķirtspēja|Soļi|Iterācijas|FPS limits|izsl.|ekrāns|Pauze|Turpināt|10 s tests|Slēpt paneli|Iestatījumi|pikseļi|Testē|Rezultāts: vid.|punkti|Tests atcelts|Šajā pārlūkā neizdevās palaist WebGL.|Zudis savienojums ar GPU. Samaziniet iestatījumus un pārlādējiet.|Ēnotāja kļūda
+lt|Lietuvių|Raiška|Žingsniai|Iteracijos|FPS riba|išj.|ekranas|Pauzė|Tęsti|10 s testas|Slėpti skydelį|Nustatymai|pikselių|Testuojama|Rezultatas: vid.|taškai|Testas atšauktas|Šioje naršyklėje nepavyko paleisti WebGL.|Prarastas ryšys su GPU. Sumažinkite nustatymus ir įkelkite iš naujo.|Šešėliuoklės klaida
+is|Íslenska|Upplausn|Skref|Ítranir|FPS-hámark|af|skjár|Gera hlé|Halda áfram|10 s próf|Fela spjald|Stillingar|pixlar|Prófun|Niðurstaða: meðalt.|stig|Hætt við próf|Ekki tókst að ræsa WebGL í þessum vafra.|Samband við skjákort rofnaði. Lækkaðu stillingar og endurhladdu.|Skyggingarvilla
+ga|Gaeilge|Taifeach|Céimeanna|Atriallta|Teorainn FPS|as|ráta scáileáin|Cuir ar sos|Lean ar aghaidh|Tástáil 10 s|Folaigh an painéal|Socruithe|picteilín|Á thástáil|Toradh: meán|pointe|Cealaíodh an tástáil|Níorbh fhéidir WebGL a thosú sa bhrabhsálaí seo.|Cailleadh an nasc leis an GPU. Ísligh na socruithe agus athlódáil.|Earráid scáthóra
+sq|Shqip|Rezolucioni|Hapat|Përsëritjet|Kufiri FPS|joaktiv|ekrani|Ndalo|Vazhdo|Test 10 s|Fshih panelin|Cilësimet|pikselë|Duke testuar|Rezultati: mes.|pikë|Testi u anulua|WebGL nuk mundi të nisej në këtë shfletues.|Humbi lidhja me GPU. Ulni cilësimet dhe ringarkoni.|Gabim shader
+ca|Català|Resolució|Passos|Iteracions|Límit FPS|no|pantalla|Pausa|Reprèn|Prova 10 s|Amaga el tauler|Configuració|píxels|Provant|Resultat: mitjana|punts|Prova cancel·lada|No s’ha pogut iniciar WebGL en aquest navegador.|S’ha perdut la connexió amb la GPU. Abaixa els ajustos i recarrega.|Error de shader
+eu|Euskara|Bereizmena|Urratsak|Iterazioak|FPS muga|ez|pantaila|Pausatu|Jarraitu|10 s proba|Ezkutatu panela|Ezarpenak|pixel|Probatzen|Emaitza: batez b.|puntu|Proba bertan behera|Ezin izan da WebGL abiarazi nabigatzaile honetan.|GPUarekiko konexioa galdu da. Jaitsi ezarpenak eta birkargatu.|Shader errorea
+gl|Galego|Resolución|Pasos|Iteracións|Límite FPS|non|pantalla|Pausa|Continuar|Proba 10 s|Agochar panel|Axustes|píxeles|Probando|Resultado: media|puntos|Proba cancelada|Non se puido iniciar WebGL neste navegador.|Perdeuse a conexión coa GPU. Baixa os axustes e recarga.|Erro de shader
+az|Azərbaycanca|Ayırdetmə|Addım sayı|İterasiya|FPS limiti|bağlı|ekran sürəti|Fasilə|Davam et|10 san test|Paneli gizlət|Ayarlar|piksel|Test|Nəticə: orta|xal|Test ləğv edildi|Bu brauzerdə WebGL işə düşmədi.|GPU bağlantısı kəsildi. Ayarları azaldıb səhifəni yeniləyin.|Shader xətası
+kk|Қазақша|Ажыратымдылық|Қадамдар|Итерация|FPS шегі|өшірулі|экран|Кідірту|Жалғастыру|10 с сынақ|Панельді жасыру|Баптаулар|пиксель|Сынақ|Нәтиже: орт.|ұпай|Сынақ тоқтатылды|Бұл браузерде WebGL іске қосылмады.|GPU байланысы үзілді. Баптауларды азайтып, бетті жаңартыңыз.|Шейдер қатесі
+uz|Oʻzbekcha|Aniqlik|Qadamlar|Iteratsiya|FPS chegarasi|oʻchiq|ekran|Pauza|Davom etish|10 s sinov|Panelni yashirish|Sozlamalar|piksel|Sinov|Natija: oʻrt.|ball|Sinov bekor qilindi|Bu brauzerda WebGL ishga tushmadi.|GPU aloqasi uzildi. Sozlamalarni pasaytirib, qayta yuklang.|Shader xatosi
+ka|ქართული|გარჩევადობა|ნაბიჯები|იტერაციები|FPS ლიმიტი|გამორთ.|ეკრანი|პაუზა|გაგრძელება|10 წმ ტესტი|პანელის დამალვა|პარამეტრები|პიქსელი|ტესტი|შედეგი: საშ.|ქულა|ტესტი გაუქმდა|ამ ბრაუზერში WebGL ვერ გაეშვა.|GPU-სთან კავშირი გაწყდა. შეამცირეთ პარამეტრები და განაახლეთ.|შეიდერის შეცდომა
+hy|Հայերեն|Լուծաչափ|Քայլեր|Իտերացիաներ|FPS սահման|անջ.|էկրան|Դադար|Շարունակել|10 վ թեստ|Թաքցնել վահանակը|Կարգավորումներ|պիքսել|Թեստ|Արդյունք՝ միջ.|միավոր|Թեստը չեղարկվեց|WebGL-ը չգործարկվեց այս դիտարկիչում։|GPU-ի կապը կորավ։ Նվազեցրեք կարգավորումները և վերաբեռնեք։|Շեյդերի սխալ
+ar|العربية|الدقة|الخطوات|التكرارات|حد الإطارات|متوقف|معدل الشاشة|إيقاف مؤقت|استئناف|اختبار 10 ث|إخفاء اللوحة|الإعدادات|بكسل|جارٍ الاختبار|النتيجة: المتوسط|نقطة|أُلغي الاختبار|تعذر تشغيل WebGL في هذا المتصفح.|انقطع الاتصال بمعالج الرسوميات. خفّض الإعدادات وأعد التحميل.|خطأ في المظلل
+he|עברית|רזולוציה|צעדים|איטרציות|הגבלת FPS|כבויה|קצב המסך|השהה|המשך|בדיקה 10 שנ׳|הסתר לוח|הגדרות|פיקסלים|בבדיקה|תוצאה: ממוצע|נקודות|הבדיקה בוטלה|לא ניתן להפעיל WebGL בדפדפן זה.|החיבור ל-GPU אבד. הנמך הגדרות וטען מחדש.|שגיאת שיידר
+fa|فارسی|وضوح|گام‌ها|تکرارها|محدودیت FPS|خاموش|نرخ صفحه|مکث|ادامه|آزمون ۱۰ ثانیه|پنهان کردن|تنظیمات|پیکسل|در حال آزمون|نتیجه: میانگین|امتیاز|آزمون لغو شد|WebGL در این مرورگر اجرا نشد.|ارتباط با GPU قطع شد. تنظیمات را کم کنید و دوباره بارگذاری کنید.|خطای شیدر
+ur|اردو|ریزولوشن|مراحل|تکرار|FPS حد|بند|اسکرین ریٹ|روکیں|جاری رکھیں|10 سیکنڈ ٹیسٹ|پینل چھپائیں|ترتیبات|پکسل|ٹیسٹ جاری|نتیجہ: اوسط|پوائنٹس|ٹیسٹ منسوخ|اس براؤزر میں WebGL شروع نہیں ہو سکا۔|GPU سے رابطہ منقطع ہوا۔ ترتیبات کم کر کے دوبارہ لوڈ کریں۔|شیڈر خرابی
+hi|हिन्दी|रिज़ॉल्यूशन|स्टेप|इटरेशन|FPS सीमा|बंद|स्क्रीन दर|रोकें|जारी रखें|10 से. टेस्ट|पैनल छिपाएँ|सेटिंग|पिक्सेल|टेस्ट जारी|परिणाम: औसत|अंक|टेस्ट रद्द|इस ब्राउज़र में WebGL शुरू नहीं हो सका।|GPU कनेक्शन टूट गया। सेटिंग घटाकर पेज दोबारा लोड करें।|शेडर त्रुटि
+bn|বাংলা|রেজোলিউশন|ধাপ|পুনরাবৃত্তি|FPS সীমা|বন্ধ|স্ক্রিন রেট|বিরতি|আবার চালু|১০ সে. পরীক্ষা|প্যানেল লুকান|সেটিংস|পিক্সেল|পরীক্ষা চলছে|ফলাফল: গড়|পয়েন্ট|পরীক্ষা বাতিল|এই ব্রাউজারে WebGL চালু হয়নি।|GPU সংযোগ বিচ্ছিন্ন। সেটিংস কমিয়ে আবার লোড করুন।|শেডার ত্রুটি
+pa|ਪੰਜਾਬੀ|ਰੈਜ਼ੋਲਿਊਸ਼ਨ|ਕਦਮ|ਦੁਹਰਾਓ|FPS ਸੀਮਾ|ਬੰਦ|ਸਕ੍ਰੀਨ ਦਰ|ਰੋਕੋ|ਜਾਰੀ ਰੱਖੋ|10 ਸਕਿੰਟ ਟੈਸਟ|ਪੈਨਲ ਲੁਕਾਓ|ਸੈਟਿੰਗਾਂ|ਪਿਕਸਲ|ਟੈਸਟ ਜਾਰੀ|ਨਤੀਜਾ: ਔਸਤ|ਅੰਕ|ਟੈਸਟ ਰੱਦ|ਇਸ ਬ੍ਰਾਊਜ਼ਰ ਵਿੱਚ WebGL ਸ਼ੁਰੂ ਨਹੀਂ ਹੋਇਆ।|GPU ਕਨੈਕਸ਼ਨ ਟੁੱਟ ਗਿਆ। ਸੈਟਿੰਗਾਂ ਘਟਾ ਕੇ ਮੁੜ ਲੋਡ ਕਰੋ।|ਸ਼ੇਡਰ ਗਲਤੀ
+ta|தமிழ்|தெளிவுத்திறன்|படிகள்|மறுசெய்கைகள்|FPS வரம்பு|இல்லை|திரை வேகம்|இடைநிறுத்து|தொடர்|10 வி சோதனை|பலகத்தை மறை|அமைப்புகள்|பிக்சல்கள்|சோதனை|முடிவு: சராசரி|புள்ளிகள்|சோதனை ரத்து|இந்த உலாவியில் WebGL தொடங்கவில்லை.|GPU இணைப்பு துண்டிக்கப்பட்டது. அமைப்புகளைக் குறைத்து மீண்டும் ஏற்றவும்.|ஷேடர் பிழை
+te|తెలుగు|రిజల్యూషన్|దశలు|పునరావృతాలు|FPS పరిమితి|ఆఫ్|స్క్రీన్ రేటు|పాజ్|కొనసాగించు|10 సె. పరీక్ష|ప్యానెల్ దాచు|సెట్టింగ్‌లు|పిక్సెల్‌లు|పరీక్షిస్తోంది|ఫలితం: సగటు|పాయింట్లు|పరీక్ష రద్దైంది|ఈ బ్రౌజర్‌లో WebGL ప్రారంభం కాలేదు.|GPU కనెక్షన్ పోయింది. సెట్టింగ్‌లు తగ్గించి మళ్లీ లోడ్ చేయండి.|షేడర్ లోపం
+mr|मराठी|रिझोल्यूशन|टप्पे|पुनरावृत्ती|FPS मर्यादा|बंद|स्क्रीन दर|थांबवा|सुरू ठेवा|10 से. चाचणी|पॅनेल लपवा|सेटिंग्ज|पिक्सेल|चाचणी सुरू|निकाल: सरासरी|गुण|चाचणी रद्द|या ब्राउझरमध्ये WebGL सुरू झाले नाही.|GPU जोडणी तुटली. सेटिंग्ज कमी करून पुन्हा लोड करा.|शेडर त्रुटी
+th|ไทย|ความละเอียด|จำนวนขั้น|รอบคำนวณ|จำกัด FPS|ปิด|ตามจอ|หยุดชั่วคราว|เล่นต่อ|ทดสอบ 10 วิ|ซ่อนแผง|ตั้งค่า|พิกเซล|กำลังทดสอบ|ผล: เฉลี่ย|คะแนน|ยกเลิกการทดสอบ|ไม่สามารถเริ่ม WebGL ในเบราว์เซอร์นี้|การเชื่อมต่อ GPU หลุด ลดการตั้งค่าแล้วโหลดใหม่|เชดเดอร์ผิดพลาด
+vi|Tiếng Việt|Độ phân giải|Số bước|Số lần lặp|Giới hạn FPS|tắt|theo màn hình|Tạm dừng|Tiếp tục|Kiểm tra 10 s|Ẩn bảng|Cài đặt|điểm ảnh|Đang kiểm tra|Kết quả: TB|điểm|Đã hủy kiểm tra|Không thể khởi động WebGL trên trình duyệt này.|Mất kết nối GPU. Giảm cài đặt rồi tải lại.|Lỗi shader
+id|Bahasa Indonesia|Resolusi|Langkah|Iterasi|Batas FPS|mati|laju layar|Jeda|Lanjutkan|Tes 10 dtk|Sembunyikan|Pengaturan|piksel|Menguji|Hasil: rata-rata|poin|Tes dibatalkan|WebGL tidak dapat dijalankan di browser ini.|Koneksi GPU terputus. Turunkan pengaturan dan muat ulang.|Galat shader
+ms|Bahasa Melayu|Resolusi|Langkah|Lelaran|Had FPS|mati|kadar skrin|Jeda|Sambung|Ujian 10 s|Sembunyikan panel|Tetapan|piksel|Menguji|Keputusan: purata|mata|Ujian dibatalkan|WebGL tidak dapat dimulakan dalam pelayar ini.|Sambungan GPU terputus. Rendahkan tetapan dan muat semula.|Ralat shader
+tl|Filipino|Resolusyon|Mga hakbang|Iterasyon|Limit ng FPS|patay|bilis ng screen|I-pause|Ituloy|10 s na test|Itago ang panel|Mga setting|pixel|Sinusubok|Resulta: ave.|puntos|Kinansela ang test|Hindi masimulan ang WebGL sa browser na ito.|Naputol ang koneksyon sa GPU. Babaan ang setting at i-reload.|Error sa shader
+sw|Kiswahili|Ubora wa picha|Hatua|Marudio|Kikomo cha FPS|zimwa|kasi ya skrini|Sitisha|Endelea|Jaribio 10 s|Ficha paneli|Mipangilio|pikseli|Inajaribu|Matokeo: wastani|alama|Jaribio limeghairiwa|WebGL haikuweza kuanza katika kivinjari hiki.|Muunganisho wa GPU umekatika. Punguza mipangilio na upakie upya.|Hitilafu ya shader
+af|Afrikaans|Resolusie|Treë|Iterasies|FPS-limiet|af|skermtempo|Pouseer|Hervat|10 s-toets|Versteek paneel|Instellings|piksels|Toets tans|Resultaat: gem.|punte|Toets gekanselleer|WebGL kon nie in hierdie blaaier begin nie.|GPU-verbinding verloor. Verlaag die instellings en herlaai.|Shader-fout
+am|አማርኛ|ጥራት|ደረጃዎች|ድግግሞሾች|የFPS ገደብ|ጠፍቷል|የማያ ፍጥነት|ለአፍታ አቁም|ቀጥል|የ10 ሰ ሙከራ|ፓነል ደብቅ|ቅንብሮች|ፒክሰሎች|በመሞከር ላይ|ውጤት፦ አማካይ|ነጥብ|ሙከራ ተሰርዟል|WebGL በዚህ አሳሽ መጀመር አልቻለም።|የGPU ግንኙነት ተቋርጧል። ቅንብሮችን ቀንሰው እንደገና ይጫኑ።|የሼደር ስህተት
+zh-CN|简体中文|分辨率|步数|迭代次数|帧率限制|关闭|屏幕刷新率|暂停|继续|10 秒测试|隐藏面板|设置|像素|测试中|结果：平均|分|测试已取消|此浏览器无法启动 WebGL。|GPU 连接丢失。请降低设置后刷新页面。|着色器错误
+zh-TW|繁體中文|解析度|步數|迭代次數|FPS 限制|關閉|螢幕更新率|暫停|繼續|10 秒測試|隱藏面板|設定|像素|測試中|結果：平均|分|測試已取消|此瀏覽器無法啟動 WebGL。|GPU 連線中斷。請降低設定後重新整理。|著色器錯誤
+ja|日本語|解像度|ステップ数|反復回数|FPS制限|なし|画面に同期|一時停止|再開|10秒テスト|パネルを隠す|設定|ピクセル|テスト中|結果：平均|点|テストを中止しました|このブラウザではWebGLを開始できません。|GPUとの接続が切れました。設定を下げて再読み込みしてください。|シェーダーエラー
+ko|한국어|해상도|스텝 수|반복 횟수|FPS 제한|해제|화면 주사율|일시정지|계속|10초 테스트|패널 숨기기|설정|픽셀|테스트 중|결과: 평균|점|테스트 취소됨|이 브라우저에서 WebGL을 시작할 수 없습니다.|GPU 연결이 끊겼습니다. 설정을 낮추고 새로고침하세요.|셰이더 오류`.split('\n').forEach(l=>{const [c,...v]=l.split('|');I[c]=Object.fromEntries(KEYS.map((k,i)=>[k,v[i]]))});
+
+let lang='en',failed=null,status=null,px_=null,gpuName='',preset='auto',scene=0,lastResultText='';
+const SCENES=['Mandelbulb','Menger Sponge','Mandelbox'];
+try{const x=localStorage.getItem('lang');if(I[x])lang=x}catch(e){}
+const T=k=>I[lang][k];
+const showFail=()=>{if(failed){$('err').textContent=T(failed[0])+(failed[1]?': '+failed[1]:'');$('err').hidden=false}};
+const fail=(k,d)=>{failed=[k,d];showFail()};
+
+const VS='attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}';
+const FS=`
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+uniform vec2 res;uniform vec3 cam;uniform float zoom;uniform int steps,iter,scene;
+// Mandelbulb distance estimator: x = DE, y = orbit trap
+vec2 bulb(vec3 p){
+  vec3 z=p;float dr=1.,r=0.,trap=10.;
+  for(int i=0;i<12;i++){
+    if(i>=iter)break;
+    r=length(z);if(r>2.)break;
+    r=max(r,1e-6);
+    float th=acos(clamp(z.z/r,-1.,1.))*8.,ph=atan(z.y,z.x)*8.;
+    float r2=r*r,r4=r2*r2,r7=r4*r2*r;
+    dr=8.*r7*dr+1.;
+    z=r7*r*vec3(sin(th)*cos(ph),sin(th)*sin(ph),cos(th))+p;
+    trap=min(trap,length(z));
+  }
+  r=max(length(z),1e-6);
+  return vec2(.5*log(r)*r/dr,trap);
+}
+// Menger Sponge distance estimator
+vec2 menger(vec3 p){
+  vec3 q=abs(p)-vec3(1.);
+  float d=length(max(q,0.))+min(max(q.x,max(q.y,q.z)),0.);
+  float s=1.,trap=10.;
+  for(int i=0;i<8;i++){
+    if(i>=iter)break;
+    vec3 a=mod(p*s,2.)-1.;
+    s*=3.;
+    vec3 r=abs(1.-3.*abs(a));
+    float da=max(r.x,r.y),db=max(r.y,r.z),dc=max(r.z,r.x);
+    float c=(min(da,min(db,dc))-1.)/s;
+    d=max(d,c);
+    trap=min(trap,length(a)*.5);
+  }
+  return vec2(d,clamp(trap,0.,1.));
+}
+// Mandelbox distance estimator
+vec2 mbox(vec3 p){
+  vec3 z=p;float dr=1.,scale=2.2,minR2=.25,fixR2=1.,trap=10.;
+  for(int i=0;i<12;i++){
+    if(i>=iter)break;
+    z=clamp(z,-1.,1.)*2.-z;
+    float r2=dot(z,z);
+    if(r2<minR2){float t=fixR2/minR2;z*=t;dr*=t;}
+    else if(r2<fixR2){float t=fixR2/r2;z*=t;dr*=t;}
+    z=scale*z+p;
+    dr=dr*abs(scale)+1.;
+    trap=min(trap,sqrt(r2)*.4);
+  }
+  return vec2(length(z)/abs(dr),clamp(trap,0.,1.));
+}
+vec2 mapDE(vec3 p){
+  if(scene==1)return menger(p);
+  if(scene==2)return mbox(p);
+  return bulb(p);
+}
+void main(){
+  vec2 uv=(2.*gl_FragCoord.xy-res)/min(res.x,res.y);
+  vec3 ro=cam*zoom,f=normalize(-ro),s=normalize(cross(f,vec3(0,1,0))),u=cross(s,f);
+  vec3 rd=normalize(f*2.+uv.x*s+uv.y*u);
+  vec3 col=vec3(.035,.047,.07)+.035*(1.-length(uv)*.5);
+  float boundR=scene==0?1.7:scene==1?3.2:14.;
+  float b=dot(ro,rd),h=b*b-dot(ro,ro)+boundR;
+  if(h>0.){
+    h=sqrt(h);
+    float t=max(-b-h,0.),end=-b+h,hit=-1.,trap=0.,eps=.0015;
+    int used=0;
+    for(int i=0;i<400;i++){
+      if(i>=steps||t>end)break;
+      used=i;
+      vec2 d=mapDE(ro+rd*t);
+      if(d.x<eps){hit=t;trap=d.y;break;}
+      t+=max(d.x*.9,eps*.5);
+    }
+    if(hit>0.){
+      vec3 p=ro+rd*hit;
+      vec2 e=vec2(.0015,0);
+      vec3 n=normalize(vec3(
+        mapDE(p+e.xyy).x-mapDE(p-e.xyy).x,
+        mapDE(p+e.yxy).x-mapDE(p-e.yxy).x,
+        mapDE(p+e.yyx).x-mapDE(p-e.yyx).x)+1e-9);
+      float tr=clamp(trap,0.,1.);
+      float ao=clamp(1.-float(used)/float(max(steps,1)),.2,1.);
+      vec3 c1=scene==1?vec3(.25,.65,.95):scene==2?vec3(.92,.32,.55):vec3(.95,.45,.2);
+      vec3 c2=scene==1?vec3(.85,.92,1.):scene==2?vec3(.3,.9,.75):vec3(.2,.75,.75);
+      vec3 base=mix(c1,c2,tr);
+      vec3 l=normalize(-f+u*.8+s*.6);
+      float dif=max(dot(n,l),0.),sp=pow(max(dot(reflect(-l,n),-rd),0.),24.);
+      col=base*(.18+.85*dif)*(.35+.65*tr)*ao+sp*.35*ao;
+    }
+  }
+  gl_FragColor=vec4(col,1.);
+}`;
+
+let U={},yaw=.6,pitch=.4,zoom=3,paused=false,drag=null,last=0,acc=0,n=0,dirty=true,bench=null,free=true;
+const ch=new MessageChannel(),px=new Uint8Array(4),hist=[];
+const MAX_HIST=90;
+ch.port1.onmessage=()=>frame(performance.now());
+const next=()=>{if(free&&!paused&&!document.hidden)ch.port2.postMessage(0);else requestAnimationFrame(frame)};
+const say=f=>{status=f;$('bench').textContent=f?f():''};
+
+function detectGPU(){
+  try{
+    const ext=gl.getExtension('WEBGL_debug_renderer_info');
+    if(ext){
+      gpuName=gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)||'';
+      if(gpuName){
+        $('gpu').textContent=gpuName;
+        $('gpu').title=gpuName;
+        $('gpu').hidden=false;
+      }
+    }
+  }catch(e){}
+}
+
+function drawGraph(){
+  const W=gc.width,H=gc.height;
+  gx.clearRect(0,0,W,H);
+  if(hist.length<2)return;
+  let maxMs=33.3;
+  for(let i=0;i<hist.length;i++)if(hist[i]>maxMs)maxMs=hist[i];
+  // 16.6ms (60 FPS) reference line
+  const y60=H-(16.67/maxMs)*(H-4)-2;
+  if(y60>2&&y60<H-2){
+    gx.strokeStyle='rgba(79,209,197,.22)';
+    gx.beginPath();gx.moveTo(0,y60);gx.lineTo(W,y60);gx.stroke();
+  }
+  gx.strokeStyle='#4fd1c5';gx.lineWidth=1.5;gx.beginPath();
+  for(let i=0;i<hist.length;i++){
+    const x=(i/(MAX_HIST-1))*W;
+    const y=H-(Math.min(hist[i],maxMs)/maxMs)*(H-4)-2;
+    if(i===0)gx.moveTo(x,y);else gx.lineTo(x,y);
+  }
+  gx.stroke();
+}
+
+function getTargetSize(){
+  if(preset!=='auto'){
+    const [pw,ph]=preset.split('x').map(Number);
+    return [pw,ph];
+  }
+  const k=+$('scale').value*Math.min(devicePixelRatio||1,2);
+  return [Math.max(1,Math.round(cv.clientWidth*k)),Math.max(1,Math.round(cv.clientHeight*k))];
+}
+
+function labels(){
+  document.documentElement.lang=lang;
+  const dir=['ar','he','fa','ur'].includes(lang)?'rtl':'ltr';
+  for(const id of ['ctl','stat','show','err'])$(id).dir=dir;
+  document.querySelectorAll('[data-t]').forEach(e=>e.textContent=T(e.dataset.t));
+  $('pause').textContent=T(paused?'resume':'pause');
+  $('cap').textContent=T('cap')+': '+T(free?'off':'screen');
+  if(px_)$('res').textContent=px_+' '+T('pixels');
+  say(status);showFail();
+}
+
+for(const c in I)$('lang').add(new Option(I[c].name,c));
+$('lang').value=lang;
+$('lang').onchange=()=>{lang=$('lang').value;try{localStorage.setItem('lang',lang)}catch(e){}labels()};
+labels();
+
+function init(){
+  detectGPU();
+  const pr=gl.createProgram();
+  for(const [t,src] of [[gl.VERTEX_SHADER,VS],[gl.FRAGMENT_SHADER,FS]]){
+    const s=gl.createShader(t);gl.shaderSource(s,src);gl.compileShader(s);
+    if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)){fail('serr',gl.getShaderInfoLog(s));return false}
+    gl.attachShader(pr,s);
+  }
+  gl.linkProgram(pr);
+  if(!gl.getProgramParameter(pr,gl.LINK_STATUS)){fail('serr',gl.getProgramInfoLog(pr));return false}
+  gl.useProgram(pr);
+  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+  const a=gl.getAttribLocation(pr,'a');gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,2,gl.FLOAT,false,0,0);
+  for(const k of ['res','cam','zoom','steps','iter','scene'])U[k]=gl.getUniformLocation(pr,k);
+  return true;
+}
+
+function frame(now){
+  next();
+  const dt=last?now-last:0;last=now;
+  if(paused&&!dirty)return;
+  const [w,h]=getTargetSize();
+  if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
+  if(!paused&&!drag)yaw+=Math.min(dt,100)*.00025;
+  gl.viewport(0,0,w,h);
+  gl.uniform2f(U.res,w,h);
+  gl.uniform3f(U.cam,Math.cos(pitch)*Math.sin(yaw),Math.sin(pitch),Math.cos(pitch)*Math.cos(yaw));
+  gl.uniform1f(U.zoom,zoom);
+  gl.uniform1i(U.steps,+$('steps').value);
+  gl.uniform1i(U.iter,+$('iter').value);
+  gl.uniform1i(U.scene,scene);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  if(free)gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);
+  dirty=false;
+  if(paused||!dt||dt>2000)return;
+  hist.push(dt);
+  if(hist.length>MAX_HIST)hist.shift();
+  acc+=dt;n++;
+  if(acc>400){
+    $('fps').textContent=(1000*n/acc).toFixed(1);
+    $('ms').textContent=(acc/n).toFixed(1);
+    px_=w+' × '+h;$('res').textContent=px_+' '+T('pixels');
+    drawGraph();
+    acc=0;n=0;
+  }
+  if(bench){
+    // 1s warmup before scoring
+    if(bench.warm<1000){
+      bench.warm+=dt;
+      say(()=>T('testing')+': warmup…');
+      return;
+    }
+    bench.t+=dt;bench.n++;bench.dts.push(dt);
+    const rem=Math.max(0,10-bench.t/1000).toFixed(0);
+    say(()=>T('testing')+': '+rem+' s');
+    if(bench.t>=10000){
+      const avg=1000*bench.n/bench.t;
+      const sorted=bench.dts.slice().sort((a,b)=>b-a);
+      const lowIdx=Math.max(0,Math.floor(sorted.length*0.01));
+      const low1=1000/sorted[lowIdx];
+      const steps=+$('steps').value,iter=+$('iter').value;
+      const pts=Math.round(avg*(w*h/1e6)*(steps/100)*(iter/6)*100);
+      lastResultText=`Volume Shader Test | ${SCENES[scene]} | ${w}x${h} (${preset}) | steps=${steps} iter=${iter} | Avg: ${avg.toFixed(1)} FPS | 1% Low: ${low1.toFixed(1)} FPS | Score: ${pts}${gpuName?' | GPU: '+gpuName:''}`;
+      say(()=>`${T('result')} ${avg.toFixed(1)} FPS · 1% low ${low1.toFixed(1)} · ${pts} ${T('points')}`);
+      $('copy').hidden=false;
+      bench=null;
+    }
+  }
+}
+
+document.querySelectorAll('#scenes button').forEach(btn=>{
+  btn.onclick=()=>{
+    document.querySelectorAll('#scenes button').forEach(b=>b.classList.remove('active'));
+    btn.classList.add('active');
+    scene=+btn.dataset.scene;
+    zoom=scene===2?5.2:scene===1?3.4:3.0;
+    dirty=true;
+    if(bench){bench=null;$('copy').hidden=true;say(()=>T('cancelled'))}
+  };
+});
+
+document.querySelectorAll('#presets button').forEach(btn=>{
+  btn.onclick=()=>{
+    document.querySelectorAll('#presets button').forEach(b=>b.classList.remove('active'));
+    btn.classList.add('active');
+    preset=btn.dataset.preset;
+    $('scale').disabled=preset!=='auto';
+    dirty=true;
+    if(bench){bench=null;$('copy').hidden=true;say(()=>T('cancelled'))}
+  };
+});
+
+document.querySelectorAll('input[type=range]').forEach(i=>{
+  const show=()=>{i.nextElementSibling.value=i.value};
+  i.oninput=()=>{show();dirty=true;if(bench){bench=null;$('copy').hidden=true;say(()=>T('cancelled'))}};show();
+});
+
+$('pause').onclick=()=>{paused=!paused;labels();bench=null;$('copy').hidden=true;say(null)};
+$('cap').onclick=()=>{free=!free;labels();acc=n=0;bench=null;$('copy').hidden=true;say(null)};
+$('run').onclick=()=>{
+  if(paused)$('pause').onclick();
+  $('copy').hidden=true;
+  bench={warm:0,t:0,n:0,dts:[]};
+};
+$('copy').onclick=async()=>{
+  if(!lastResultText)return;
+  try{
+    await navigator.clipboard.writeText(lastResultText);
+    const old=$('copy').textContent;
+    $('copy').textContent='Copied!';
+    setTimeout(()=>{$('copy').textContent=old},1500);
+  }catch(e){
+    prompt('Copy benchmark result:',lastResultText);
+  }
+};
+$('hide').onclick=()=>{$('ctl').hidden=true;$('show').hidden=false};
+$('show').onclick=()=>{$('ctl').hidden=false;$('show').hidden=true};
+cv.onpointerdown=e=>{drag=[e.clientX,e.clientY];cv.setPointerCapture(e.pointerId)};
+cv.onpointermove=e=>{if(!drag)return;yaw-=(e.clientX-drag[0])*.008;pitch=Math.max(-1.4,Math.min(1.4,pitch+(e.clientY-drag[1])*.008));drag=[e.clientX,e.clientY];dirty=true};
+cv.onpointerup=cv.onpointercancel=()=>{drag=null};
+cv.addEventListener('wheel',e=>{e.preventDefault();zoom=Math.max(1.8,Math.min(6,zoom*Math.exp(e.deltaY*.001)));dirty=true},{passive:false});
+addEventListener('resize',()=>{dirty=true});
+cv.addEventListener('webglcontextlost',e=>{e.preventDefault();fail('lost')});
+if(!gl)fail('nogl');
+else if(init())next();
+</script>
+</body>
+</html>

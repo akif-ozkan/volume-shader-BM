@@ -1,0 +1,9 @@
+{
+  "name": "Volume Shader Test",
+  "short_name": "VolumeShader",
+  "description": "Zero-dependency, single-file WebGL GPU benchmark with 3 raymarched 3D fractals.",
+  "start_url": "./index.html",
+  "display": "fullscreen",
+  "background_color": "#090c12",
+  "theme_color": "#090c12"
+}

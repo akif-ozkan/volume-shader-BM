@@ -238,7 +238,7 @@ void main(){
         mapDE(p+e.yxy).x-mapDE(p-e.yxy).x,
         mapDE(p+e.yyx).x-mapDE(p-e.yyx).x)+1e-9);
       float tr=clamp(trap,0.,1.);
-      float ao=clamp(1.-float(used)/float(max(steps,1)),.2,1.);
+      float ao=clamp(1.-float(used)/max(float(steps),1.),.2,1.);
       vec3 c1=scene==1?vec3(.25,.65,.95):scene==2?vec3(.92,.32,.55):vec3(.95,.45,.2);
       vec3 c2=scene==1?vec3(.85,.92,1.):scene==2?vec3(.3,.9,.75):vec3(.2,.75,.75);
       vec3 base=mix(c1,c2,tr);

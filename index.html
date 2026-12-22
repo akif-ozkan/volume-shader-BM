@@ -66,9 +66,9 @@ select{width:100%;background:var(--bg);color:var(--fg);border:1px solid var(--li
     <button data-preset="2560x1440">1440p</button>
     <button data-preset="3840x2160">4K</button>
   </div>
-  <label><span data-t="res"></span><input type="range" id="scale" min="0.25" max="1.5" step="0.05" value="0.6"><output></output></label>
-  <label><span data-t="steps"></span><input type="range" id="steps" min="40" max="400" step="10" value="140"><output></output></label>
-  <label><span data-t="iter"></span><input type="range" id="iter" min="3" max="12" step="1" value="6"><output></output></label>
+  <label><span data-t="res"></span><input type="range" id="scale" min="0.25" max="2.0" step="0.05" value="1.0"><output></output></label>
+  <label><span data-t="steps"></span><input type="range" id="steps" min="40" max="600" step="10" value="220"><output></output></label>
+  <label><span data-t="iter"></span><input type="range" id="iter" min="3" max="14" step="1" value="8"><output></output></label>
   <div class="row"><button id="cap"></button></div>
   <div class="row"><button id="pause"></button><button id="run" class="primary" data-t="test"></button><button id="hide" data-t="hide"></button></div>
 </div>
@@ -162,7 +162,7 @@ uniform vec2 res;uniform vec3 cam;uniform float zoom;uniform int steps,iter,scen
 // Mandelbulb distance estimator: x = DE, y = orbit trap
 vec2 bulb(vec3 p){
   vec3 z=p;float dr=1.,r=0.,trap=10.;
-  for(int i=0;i<12;i++){
+  for(int i=0;i<14;i++){
     if(i>=iter)break;
     r=length(z);if(r>2.)break;
     r=max(r,1e-6);
@@ -180,7 +180,7 @@ vec2 menger(vec3 p){
   vec3 q=abs(p)-vec3(1.);
   float d=length(max(q,0.))+min(max(q.x,max(q.y,q.z)),0.);
   float s=1.,trap=10.;
-  for(int i=0;i<8;i++){
+  for(int i=0;i<10;i++){
     if(i>=iter)break;
     vec3 a=mod(p*s,2.)-1.;
     s*=3.;
@@ -195,7 +195,7 @@ vec2 menger(vec3 p){
 // Mandelbox distance estimator
 vec2 mbox(vec3 p){
   vec3 z=p;float dr=1.,scale=2.2,minR2=.25,fixR2=1.,trap=10.;
-  for(int i=0;i<12;i++){
+  for(int i=0;i<14;i++){
     if(i>=iter)break;
     z=clamp(z,-1.,1.)*2.-z;
     float r2=dot(z,z);
@@ -223,7 +223,7 @@ void main(){
     h=sqrt(h);
     float t=max(-b-h,0.),end=-b+h,hit=-1.,trap=0.,eps=.0015;
     int used=0;
-    for(int i=0;i<400;i++){
+    for(int i=0;i<600;i++){
       if(i>=steps||t>end)break;
       used=i;
       vec2 d=mapDE(ro+rd*t);
